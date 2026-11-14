@@ -10,6 +10,12 @@ import CashLedger from "@/components/CashLedger";
 
 type RightTab = "portfolio" | "orders" | "ledger";
 
+// Number of daily bars shown per range (0 = all)
+const RANGES: Record<string, number> = { "1M": 22, "3M": 66, "6M": 132, "1Y": 252, ALL: 0 };
+
+// The API returns naive UTC timestamps; mark them as UTC so the browser shows local time.
+const asUtc = (s: string) => (/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + "Z");
+
 export default function Trade() {
   const [accounts, setAccounts] = useState<any[]>([]);
   const [accountId, setAccountId] = useState<number | null>(null);
@@ -26,6 +32,7 @@ export default function Trade() {
   const [rightTab, setRightTab] = useState<RightTab>("portfolio");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [autoMarket, setAutoMarket] = useState(false);
+  const [range, setRange] = useState("3M");
 
   useEffect(() => {
     const saved = (localStorage.getItem("kite-theme") as "dark" | "light") || "dark";
@@ -56,7 +63,7 @@ export default function Trade() {
     try {
       const [b, t, o, p, l, i] = await Promise.all([
         api(`/instruments/${instId}/book`),
-        api(`/instruments/${instId}/trades`),
+        api(`/instruments/${instId}/trades?limit=100`),
         api(`/orders?account_id=${accountId}`),
         api(`/accounts/${accountId}/portfolio`),
         api(`/accounts/${accountId}/ledger?limit=15`),
@@ -91,7 +98,7 @@ export default function Trade() {
   }, [autoMarket, triggerMarketTick]);
 
   useEffect(() => {
-    if (instId != null) api(`/instruments/${instId}/bars`).then(setBars).catch(() => {});
+    if (instId != null) api(`/instruments/${instId}/bars?limit=300`).then(setBars).catch(() => {});
   }, [instId]);
 
   useEffect(() => {
@@ -107,6 +114,14 @@ export default function Trade() {
       i.instrument_type.toLowerCase().includes(search.toLowerCase())
   );
   const openOrderCount = orders.filter((o) => o.status === "OPEN" || o.status === "PARTIAL").length;
+
+  // Chart range + stat cards.
+  const shownBars = RANGES[range] ? bars.slice(-RANGES[range]) : bars;
+  const pv = portfolio?.total_equity;
+  const pnl = portfolio?.unrealized_pnl;
+  const cash = portfolio?.cash_balance;
+  const posCount = portfolio?.holdings?.length;
+  const fmt = (v: any) => (v == null ? "—" : money(v));
 
   return (
     <div className="kite-shell">
@@ -174,7 +189,32 @@ export default function Trade() {
         </div>
       </div>
 
-      {/* 3-Pane Zerodha Kite Terminal Cockpit */}
+      {/* Summary cards */}
+      <div style={{ padding: "16px 16px 0" }}>
+        <section className="stats">
+          <div className="stat">
+            <span className="muted">Portfolio Value</span>
+            <div className="stat-val">₹{fmt(pv)}</div>
+          </div>
+          <div className="stat">
+            <span className="muted">Unrealised P&amp;L</span>
+            <div className={`stat-val ${Number(pnl) >= 0 ? "buy" : "sell"}`}>
+              {pnl == null ? "—" : `${Number(pnl) >= 0 ? "+" : ""}₹${money(pnl)}`}
+            </div>
+          </div>
+          <div className="stat">
+            <span className="muted">Available Funds</span>
+            <div className="stat-val">₹{fmt(cash)}</div>
+          </div>
+          <div className="stat">
+            <span className="muted">Open Positions</span>
+            <div className="stat-val">{posCount ?? "—"}</div>
+            <span className="muted">{openOrderCount} open orders</span>
+          </div>
+        </section>
+      </div>
+
+      {/* 3-Pane Terminal Cockpit */}
       <div className="kite-grid">
         {/* LEFT PANE: Marketwatch & Contract Specs */}
         <aside className="kite-sidebar">
@@ -239,7 +279,7 @@ export default function Trade() {
           )}
         </aside>
 
-        {/* CENTER PANE: Dominant Chart + Market Depth & Time/Sales */}
+        {/* CENTER PANE: Chart + Market Depth & Time/Sales */}
         <section className="kite-center">
           <div className="panel kite-chart-panel">
             <div className="chart-header">
@@ -255,8 +295,20 @@ export default function Trade() {
                   <strong>₹{money(inst.last_price)}</strong>
                 </div>
               )}
+              <div style={{ display: "flex", gap: 6 }}>
+                {Object.keys(RANGES).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    className={`ghost ${range === r ? "on" : ""}`}
+                    onClick={() => setRange(r)}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
             </div>
-            <PriceChart bars={bars} />
+            <PriceChart bars={shownBars} />
           </div>
 
           <div className="kite-bottom-split">
@@ -276,9 +328,9 @@ export default function Trade() {
                   </tr>
                 </thead>
                 <tbody>
-                  {trades.map((t) => (
+                  {trades.slice(0, 20).map((t) => (
                     <tr key={t.trade_id}>
-                      <td className="muted">{new Date(t.executed_at).toLocaleTimeString()}</td>
+                      <td className="muted">{new Date(asUtc(t.executed_at)).toLocaleTimeString()}</td>
                       <td className="buy">{money(t.price)}</td>
                       <td>{Number(t.qty)}</td>
                     </tr>
@@ -290,7 +342,7 @@ export default function Trade() {
           </div>
         </section>
 
-        {/* RIGHT PANE: Kite Order Ticket + Tabbed Holdings / Orders / Ledger */}
+        {/* RIGHT PANE: Order Ticket + Tabbed Holdings / Orders / Ledger */}
         <aside className="kite-right">
           {inst && accountId != null && (
             <OrderForm accountId={accountId} instrument={inst} onDone={refresh} />

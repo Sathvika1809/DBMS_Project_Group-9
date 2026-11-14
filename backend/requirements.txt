@@ -5,4 +5,4 @@ psycopg-pool>=3.2.1
 pydantic>=2.6.0
 pandas
 numpy
-yfinance
+yfinance 

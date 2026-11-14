@@ -1,12 +1,18 @@
 -- ============================================================================
 -- db/04_procedures.sql : the matching engine, order modification, and EOD
 --
---   match_and_settle(order_id)               SAFE: advisory book lock + FOR UPDATE
+--   match_and_settle(order_id)               SAFE: advisory book lock + FOR NO KEY UPDATE
 --   match_and_settle_unsafe(order_id)        same logic, NO locks (concurrency demo only)
 --   cancel_order(order_id, account_id)
 --   modify_order(order_id, account_id, new_price, new_qty)
 --   end_of_day(date)                         coupons, bond redemption, option expiry
 --   approx_ytm(...)                          bond yield-to-maturity approximation
+--
+-- Locking note: inserting an ORDER takes a FOR KEY SHARE lock on its ACCOUNT row
+-- (foreign-key check) that is held until commit. A plain FOR UPDATE on ACCOUNT
+-- conflicts with those key-share locks and deadlocks against transactions that are
+-- still waiting for the instrument's advisory lock. FOR NO KEY UPDATE blocks other
+-- writers just the same, but does not conflict with key-share locks.
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION _settle_leg(
@@ -77,7 +83,7 @@ BEGIN
     IF p_safe THEN
         PERFORM pg_advisory_xact_lock(1, v_ord.instrument_id);
         SELECT * INTO v_ord FROM "ORDER" WHERE order_id = p_order_id FOR UPDATE;
-        PERFORM 1 FROM ACCOUNT WHERE account_id = v_ord.account_id FOR UPDATE;
+        PERFORM 1 FROM ACCOUNT WHERE account_id = v_ord.account_id FOR NO KEY UPDATE;
     END IF;
 
     IF v_ord.status NOT IN ('OPEN', 'PARTIAL') THEN
@@ -148,7 +154,7 @@ BEGIN
 
         IF p_safe THEN
             PERFORM 1 FROM ACCOUNT
-             WHERE account_id IN (v_buyer, v_seller) ORDER BY account_id FOR UPDATE;
+             WHERE account_id IN (v_buyer, v_seller) ORDER BY account_id FOR NO KEY UPDATE;
             PERFORM 1 FROM POSITION
              WHERE instrument_id = v_ord.instrument_id AND account_id IN (v_buyer, v_seller)
              ORDER BY account_id FOR UPDATE;

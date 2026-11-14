@@ -1,3 +1,4 @@
+// @ts-ignore Next.js handles CSS imports at build time.
 import "./globals.css";
 import Link from "next/link";
 
@@ -9,6 +10,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <header className="topbar">
           <strong>Paper-Trading Exchange</strong>
+          <input className="top-search" placeholder="Search symbols…" aria-label="Search symbols" />
           <nav>
             <Link href="/">Trade</Link>
             <Link href="/integrity">Database health</Link>

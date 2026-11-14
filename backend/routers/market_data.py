@@ -13,6 +13,10 @@ def list_instruments():
             """
             SELECT i.instrument_id, i.symbol, i.name, i.instrument_type, i.sector, i.status,
                    i.multiplier, i.tick_size, i.lot_size, lp.last_price,
+                   -- latest daily close: the reference for the "% change" shown in the UI
+                   (SELECT pb.close FROM PRICE_BAR pb
+                     WHERE pb.instrument_id = i.instrument_id
+                     ORDER BY pb.trade_date DESC LIMIT 1) AS prev_close,
                    b.face_value, b.coupon_rate, b.coupon_frequency, b.issue_date, b.maturity_date,
                    approx_ytm(lp.last_price, b.coupon_rate, b.maturity_date, CURRENT_DATE) AS approx_ytm,
                    o.strike, o.expiry, o.option_type, u.symbol AS underlying_symbol

@@ -11,7 +11,7 @@ import CashLedger from "@/components/CashLedger";
 type RightTab = "portfolio" | "orders" | "ledger";
 
 // Number of daily bars shown per range (0 = all)
-const RANGES: Record<string, number> = { "1M": 22, "3M": 66, "6M": 132, "1Y": 252, ALL: 0 };
+const RANGES: Record<string, number> = { "1D": 1, "1M": 22, "3M": 66, "6M": 132, "1Y": 252, ALL: 0 };
 
 // The API returns naive UTC timestamps; mark them as UTC so the browser shows local time.
 const asUtc = (s: string) => (/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + "Z");
@@ -33,6 +33,15 @@ export default function Trade() {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [autoMarket, setAutoMarket] = useState(false);
   const [range, setRange] = useState("3M");
+  const [chartMode, setChartMode] = useState<"candles" | "line">("candles");
+  const [pick, setPick] = useState<{ price: number; n: number } | null>(null);
+  const [toasts, setToasts] = useState<{ id: number; ok: boolean; text: string }[]>([]);
+
+  const notify = useCallback((ok: boolean, text: string) => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t, { id, ok, text }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5000);
+  }, []);
 
   useEffect(() => {
     const saved = (localStorage.getItem("kite-theme") as "dark" | "light") || "dark";
@@ -117,11 +126,25 @@ export default function Trade() {
 
   // Chart range + stat cards.
   const shownBars = RANGES[range] ? bars.slice(-RANGES[range]) : bars;
+  // 1D = intraday view drawn from the live trades
+  const intraday = range === "1D";
+  const tradeBars = [...trades]
+    .sort((a, b) => new Date(asUtc(a.executed_at)).getTime() - new Date(asUtc(b.executed_at)).getTime())
+    .map((t) => ({ trade_date: t.executed_at, close: Number(t.price), volume: Number(t.qty) }));
+  const chartBars = intraday ? tradeBars : shownBars;
   const pv = portfolio?.total_equity;
   const pnl = portfolio?.unrealized_pnl;
   const cash = portfolio?.cash_balance;
   const posCount = portfolio?.holdings?.length;
   const fmt = (v: any) => (v == null ? "—" : money(v));
+  // % change against the latest daily close (prev_close from the API)
+  const chg = (i: any) => {
+    const lp = Number(i?.last_price), pc = Number(i?.prev_close);
+    return lp > 0 && pc > 0 ? ((lp - pc) / pc) * 100 : 0;
+  };
+  const sign = (v: number) => (v >= 0 ? "+" : "");
+  const lastBar = bars[bars.length - 1];
+  const heldQty = portfolio?.holdings?.find((h: any) => h.instrument_id === instId)?.quantity;
 
   return (
     <div className="kite-shell">
@@ -141,6 +164,9 @@ export default function Trade() {
               >
                 <span className="ticker-sym">{item.symbol}</span>
                 <span className="ticker-ltp">{item.last_price ? money(item.last_price) : "—"}</span>
+                <span className={`ticker-chg ${chg(item) >= 0 ? "buy" : "sell"}`}>
+                  {sign(chg(item))}{chg(item).toFixed(2)}%
+                </span>
               </button>
             );
           })}
@@ -245,8 +271,10 @@ export default function Trade() {
                     </span>
                   </div>
                   <div className="mw-right">
-                    <span className="mw-price">{i.last_price ? money(i.last_price) : "-"}</span>
-                    <span className="mw-tick">Tick {i.tick_size}</span>
+                    <span key={String(i.last_price)} className="mw-price flash">{i.last_price ? money(i.last_price) : "-"}</span>
+                    <span className={`mw-chg ${chg(i) >= 0 ? "buy" : "sell"}`}>
+                      {sign(chg(i))}{chg(i).toFixed(2)}%
+                    </span>
                   </div>
                 </button>
               ))}
@@ -295,7 +323,13 @@ export default function Trade() {
                   <strong>₹{money(inst.last_price)}</strong>
                 </div>
               )}
-              <div style={{ display: "flex", gap: 6 }}>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {!intraday && (
+                  <>
+                    <button type="button" className={`ghost ${chartMode === "candles" ? "on" : ""}`} onClick={() => setChartMode("candles")}>Candles</button>
+                    <button type="button" className={`ghost ${chartMode === "line" ? "on" : ""}`} onClick={() => setChartMode("line")}>Line</button>
+                  </>
+                )}
                 {Object.keys(RANGES).map((r) => (
                   <button
                     key={r}
@@ -308,11 +342,21 @@ export default function Trade() {
                 ))}
               </div>
             </div>
-            <PriceChart bars={shownBars} />
+            {inst && (
+              <div className="quote-strip">
+                <div><span className="muted">Change</span><strong className={chg(inst) >= 0 ? "buy" : "sell"}>{sign(chg(inst))}{chg(inst).toFixed(2)}%</strong></div>
+                <div><span className="muted">Prev close</span><strong>{inst.prev_close ? money(inst.prev_close) : "—"}</strong></div>
+                <div><span className="muted">Open</span><strong>{lastBar ? money(lastBar.open) : "—"}</strong></div>
+                <div><span className="muted">High</span><strong>{lastBar ? money(lastBar.high) : "—"}</strong></div>
+                <div><span className="muted">Low</span><strong>{lastBar ? money(lastBar.low) : "—"}</strong></div>
+                <div><span className="muted">Volume</span><strong>{lastBar ? Number(lastBar.volume).toLocaleString("en-IN") : "—"}</strong></div>
+              </div>
+            )}
+            <PriceChart bars={chartBars} intraday={intraday} mode={chartMode} />
           </div>
 
           <div className="kite-bottom-split">
-            <OrderBook book={book} last={inst?.last_price} />
+            <OrderBook book={book} last={inst?.last_price} onPick={(p) => setPick({ price: p, n: Date.now() })} />
 
             <div className="panel">
               <h2>
@@ -345,7 +389,15 @@ export default function Trade() {
         {/* RIGHT PANE: Order Ticket + Tabbed Holdings / Orders / Ledger */}
         <aside className="kite-right">
           {inst && accountId != null && (
-            <OrderForm accountId={accountId} instrument={inst} onDone={refresh} />
+            <OrderForm
+              accountId={accountId}
+              instrument={inst}
+              onDone={refresh}
+              cash={portfolio?.cash_balance}
+              held={heldQty}
+              prefill={pick}
+              notify={notify}
+            />
           )}
 
           <div className="kite-tabs-wrap">
@@ -376,12 +428,18 @@ export default function Trade() {
             <div className="kite-tab-body">
               {rightTab === "portfolio" && <Portfolio data={portfolio} />}
               {rightTab === "orders" && accountId != null && (
-                <MyOrders orders={orders} accountId={accountId} onDone={refresh} />
+                <MyOrders orders={orders} accountId={accountId} onDone={refresh} notify={notify} />
               )}
               {rightTab === "ledger" && <CashLedger entries={ledger} />}
             </div>
           </div>
         </aside>
+      </div>
+
+      <div className="toasts">
+        {toasts.map((t) => (
+          <div key={t.id} className={`toast ${t.ok ? "ok" : "err"}`}>{t.text}</div>
+        ))}
       </div>
     </div>
   );

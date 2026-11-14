@@ -2,16 +2,29 @@
 import { useState } from "react";
 import { api, money, num } from "@/lib/api";
 
-export default function MyOrders({ orders, accountId, onDone }: { orders: any[]; accountId: number; onDone: () => void }) {
+export default function MyOrders({
+  orders,
+  accountId,
+  onDone,
+  notify,
+}: {
+  orders: any[];
+  accountId: number;
+  onDone: () => void;
+  notify?: (ok: boolean, text: string) => void;
+}) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editPrice, setEditPrice] = useState("");
   const [editQty, setEditQty] = useState("");
 
+  const report = (ok: boolean, text: string) => (notify ? notify(ok, text) : ok ? undefined : alert(text));
+
   async function cancel(id: number) {
     try {
       await api(`/orders/${id}/cancel`, { method: "POST", body: JSON.stringify({ account_id: accountId }) });
+      report(true, `Order #${id} cancelled.`);
     } catch (e: any) {
-      alert(e.message);
+      report(false, e.message);
     }
     onDone();
   }
@@ -29,8 +42,9 @@ export default function MyOrders({ orders, accountId, onDone }: { orders: any[];
         body: JSON.stringify({ account_id: accountId, price: Number(editPrice), qty: Number(editQty) }),
       });
       setEditingId(null);
+      report(true, `Order #${id} updated.`);
     } catch (e: any) {
-      alert(e.message);
+      report(false, e.message);
     }
     onDone();
   }
@@ -79,26 +93,18 @@ export default function MyOrders({ orders, accountId, onDone }: { orders: any[];
                     num(o.qty)
                   )}
                 </td>
-                <td>{o.status}</td>
+                <td><span className={`st st-${o.status}`}>{o.status}</span></td>
                 <td style={{ whiteSpace: "nowrap" }}>
                   {isOpen && !isEditing && (
                     <>
-                      <button className="ghost" style={{ marginRight: 4 }} onClick={() => startEdit(o)}>
-                        Edit
-                      </button>
-                      <button className="ghost" onClick={() => cancel(o.order_id)}>
-                        Cancel
-                      </button>
+                      <button className="ghost" style={{ marginRight: 4 }} onClick={() => startEdit(o)}>Edit</button>
+                      <button className="ghost" onClick={() => cancel(o.order_id)}>Cancel</button>
                     </>
                   )}
                   {isEditing && (
                     <>
-                      <button className="ghost" style={{ marginRight: 4 }} onClick={() => saveEdit(o.order_id)}>
-                        Save
-                      </button>
-                      <button className="ghost" onClick={() => setEditingId(null)}>
-                        X
-                      </button>
+                      <button className="ghost" style={{ marginRight: 4 }} onClick={() => saveEdit(o.order_id)}>Save</button>
+                      <button className="ghost" onClick={() => setEditingId(null)}>X</button>
                     </>
                   )}
                 </td>

@@ -16,7 +16,15 @@ function label(s: string, intraday?: boolean, withSeconds = false) {
   return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" });
 }
 
-export default function PriceChart({ bars, intraday = false }: { bars: any[]; intraday?: boolean }) {
+export default function PriceChart({
+  bars,
+  intraday = false,
+  mode = "candles",
+}: {
+  bars: any[];
+  intraday?: boolean;
+  mode?: "candles" | "line";
+}) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   if (!bars.length) {
@@ -27,9 +35,15 @@ export default function PriceChart({ bars, intraday = false }: { bars: any[]; in
     );
   }
 
+  // Candles need OHLC; intraday (trade) points are always drawn as a line.
+  const candles =
+    !intraday && mode === "candles" && bars.every((b) => b.open != null && b.high != null && b.low != null);
+
   const closes = bars.map((b) => Number(b.close));
-  const rawLo = Math.min(...closes);
-  const rawHi = Math.max(...closes);
+  const highs = candles ? bars.map((b) => Number(b.high)) : closes;
+  const lows = candles ? bars.map((b) => Number(b.low)) : closes;
+  const rawLo = Math.min(...lows);
+  const rawHi = Math.max(...highs);
   const pad = (rawHi - rawLo) * 0.08 || rawHi * 0.01 || 1;
   const lo = rawLo - pad;
   const hi = rawHi + pad;
@@ -37,17 +51,24 @@ export default function PriceChart({ bars, intraday = false }: { bars: any[]; in
   const last = closes[closes.length - 1];
   const stroke = "var(--focus)";
 
-  // Plot area inside the viewBox: left margin for price labels, bottom for time labels.
-  const W = 700, H = 300, L = 58, R = 10, T = 10, B = 26;
-  const n = closes.length;
-  const x = (i: number) => L + (i / Math.max(1, n - 1)) * (W - L - R);
-  const y = (v: number) => T + (1 - (v - lo) / Math.max(1e-9, hi - lo)) * (H - T - B);
+  // Plot area: price on top, volume strip underneath (candle mode), time labels at the bottom.
+  const W = 700, H = 330, L = 58, R = 10, T = 10, B = 26;
+  const volH = candles ? 52 : 0;
+  const plotBottom = H - B - (candles ? volH + 8 : 0);
+  const plotW = W - L - R;
+  const n = bars.length;
+
+  const x = (i: number) => (candles ? L + ((i + 0.5) / n) * plotW : L + (i / Math.max(1, n - 1)) * plotW);
+  const y = (v: number) => T + (1 - (v - lo) / Math.max(1e-9, hi - lo)) * (plotBottom - T);
+
+  const yTicks = [0, 1, 2, 3].map((k) => lo + ((hi - lo) * (3 - k)) / 3);
+  const xTickIdx = Array.from(new Set([0, 1, 2, 3, 4].map((k) => Math.round((k / 4) * (n - 1)))));
 
   const linePath = closes.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
-  const areaPath = `${linePath} L${x(n - 1).toFixed(1)},${H - B} L${x(0).toFixed(1)},${H - B} Z`;
+  const areaPath = `${linePath} L${x(n - 1).toFixed(1)},${plotBottom} L${x(0).toFixed(1)},${plotBottom} Z`;
 
-  const yTicks = [0, 1, 2, 3].map((k) => lo + ((hi - lo) * (3 - k)) / 3); // top to bottom
-  const xTickIdx = Array.from(new Set([0, 1, 2, 3, 4].map((k) => Math.round((k / 4) * (n - 1)))));
+  const bw = Math.max(1.5, Math.min(14, (plotW / n) * 0.65));
+  const maxVol = Math.max(1, ...bars.map((b) => Number(b.volume) || 0));
 
   const activeIdx = hoverIdx !== null && bars[hoverIdx] ? hoverIdx : n - 1;
   const activeBar = bars[activeIdx];
@@ -57,13 +78,16 @@ export default function PriceChart({ bars, intraday = false }: { bars: any[]; in
   function handleMouseMove(e: React.MouseEvent<SVGSVGElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
     const vx = ((e.clientX - rect.left) / rect.width) * W; // position in viewBox units
-    const idx = Math.round(((vx - L) / (W - L - R)) * (n - 1));
+    const raw = ((vx - L) / plotW) * (candles ? n : n - 1);
+    const idx = candles ? Math.floor(raw) : Math.round(raw);
     setHoverIdx(Math.max(0, Math.min(n - 1, idx)));
   }
 
+  const lastUp = last >= first;
+
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8, gap: 12, flexWrap: "wrap" }}>
         <div>
           <strong style={{ fontSize: 18 }}>{activeClose.toFixed(2)}</strong>{" "}
           <span className={changePct >= 0 ? "buy" : "sell"} style={{ fontSize: 12 }}>
@@ -72,6 +96,12 @@ export default function PriceChart({ bars, intraday = false }: { bars: any[]; in
           </span>
         </div>
         <span className="muted" style={{ fontSize: 12 }}>
+          {candles && (
+            <>
+              O {Number(activeBar.open).toFixed(2)} &nbsp;H {Number(activeBar.high).toFixed(2)} &nbsp;L{" "}
+              {Number(activeBar.low).toFixed(2)} &nbsp;C {activeClose.toFixed(2)} &nbsp;·&nbsp;{" "}
+            </>
+          )}
           {intraday ? label(activeBar.trade_date, true, true) : activeBar.trade_date}
         </span>
       </div>
@@ -81,7 +111,7 @@ export default function PriceChart({ bars, intraday = false }: { bars: any[]; in
         width="100%"
         style={{ display: "block", cursor: "crosshair", aspectRatio: `${W} / ${H}` }}
         role="img"
-        aria-label={intraday ? "Intraday price" : "Daily closing price"}
+        aria-label={intraday ? "Intraday price" : "Price chart"}
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
       >
@@ -92,7 +122,7 @@ export default function PriceChart({ bars, intraday = false }: { bars: any[]; in
           </linearGradient>
         </defs>
 
-        {/* Price axis: grid lines + labels */}
+        {/* Price axis */}
         {yTicks.map((t, i) => (
           <g key={i}>
             <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeDasharray="3 4" strokeWidth="1" />
@@ -102,7 +132,7 @@ export default function PriceChart({ bars, intraday = false }: { bars: any[]; in
           </g>
         ))}
 
-        {/* Time axis labels */}
+        {/* Time axis */}
         {xTickIdx.map((i, k) => (
           <text
             key={i}
@@ -116,12 +146,58 @@ export default function PriceChart({ bars, intraday = false }: { bars: any[]; in
           </text>
         ))}
 
-        <path d={areaPath} fill="url(#priceAreaGrad)" />
-        <path d={linePath} fill="none" stroke={stroke} strokeWidth="2" strokeLinejoin="round" />
+        {candles ? (
+          <>
+            {/* Volume strip */}
+            {bars.map((b, i) => {
+              const up = Number(b.close) >= Number(b.open);
+              const h = ((Number(b.volume) || 0) / maxVol) * volH;
+              return (
+                <rect
+                  key={`v${i}`}
+                  x={x(i) - bw / 2}
+                  y={H - B - h}
+                  width={bw}
+                  height={h}
+                  fill={up ? "var(--buy)" : "var(--sell)"}
+                  opacity="0.35"
+                />
+              );
+            })}
+            {/* Candles */}
+            {bars.map((b, i) => {
+              const o = Number(b.open), c = Number(b.close);
+              const up = c >= o;
+              const color = up ? "var(--buy)" : "var(--sell)";
+              const top = y(Math.max(o, c));
+              const bodyH = Math.max(1, Math.abs(y(o) - y(c)));
+              return (
+                <g key={`c${i}`}>
+                  <line x1={x(i)} x2={x(i)} y1={y(Number(b.high))} y2={y(Number(b.low))} stroke={color} strokeWidth="1" />
+                  <rect x={x(i) - bw / 2} y={top} width={bw} height={bodyH} fill={color} />
+                </g>
+              );
+            })}
+          </>
+        ) : (
+          <>
+            <path d={areaPath} fill="url(#priceAreaGrad)" />
+            <path d={linePath} fill="none" stroke={stroke} strokeWidth="2" strokeLinejoin="round" />
+          </>
+        )}
 
-        {/* Crosshair + active point */}
+        {/* Last-price line with a tag */}
+        <line x1={L} x2={W - R} y1={y(last)} y2={y(last)} stroke={lastUp ? "var(--buy)" : "var(--sell)"} strokeDasharray="2 3" strokeWidth="1" opacity="0.7" />
+        <rect x={W - R - 52} y={y(last) - 9} width="52" height="18" rx="3" fill={lastUp ? "var(--buy)" : "var(--sell)"} />
+        <text x={W - R - 26} y={y(last) + 4} textAnchor="middle" fontSize="11" fontWeight="600" fill="#fff">
+          {last.toFixed(2)}
+        </text>
+
+        {/* Crosshair */}
         <line x1={x(activeIdx)} y1={T} x2={x(activeIdx)} y2={H - B} stroke="var(--muted)" strokeDasharray="2 3" strokeWidth="1" />
-        <circle cx={x(activeIdx)} cy={y(activeClose)} r="4" fill="var(--panel)" stroke={stroke} strokeWidth="2" />
+        {!candles && (
+          <circle cx={x(activeIdx)} cy={y(activeClose)} r="4" fill="var(--panel)" stroke={stroke} strokeWidth="2" />
+        )}
       </svg>
 
       <div className="row" style={{ marginTop: 4, fontSize: 12 }}>

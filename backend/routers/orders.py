@@ -64,10 +64,13 @@ def place_and_match_order(order: OrderCreateRequest, unsafe: bool = False):
 @router.get("/")
 @router.get("", include_in_schema=False)
 def list_orders(account_id: int, limit: int = 50):
+    """avg_fill_price is what the order actually traded at (a limit price is only a ceiling/floor)."""
     with get_db_connection() as conn:
         return conn.execute(
             """
-            SELECT o.order_id, i.symbol, o.side, o.price, o.qty, o.filled_qty, o.status, o.created_at
+            SELECT o.order_id, i.symbol, o.side, o.price, o.qty, o.filled_qty, o.status, o.created_at,
+                   (SELECT ROUND(SUM(f.qty * f.price) / NULLIF(SUM(f.qty), 0), 2)
+                      FROM ORDER_FILL f WHERE f.order_id = o.order_id) AS avg_fill_price
               FROM "ORDER" o JOIN INSTRUMENT i ON i.instrument_id = o.instrument_id
              WHERE o.account_id = %s
              ORDER BY o.order_id DESC LIMIT %s

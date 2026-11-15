@@ -93,7 +93,7 @@ BEGIN
         PERFORM pg_advisory_xact_lock(1, v_ord.instrument_id);
         SELECT * INTO v_ord FROM "ORDER" WHERE order_id = p_order_id FOR UPDATE;
         -- Serialize everything this account does with its cash and holdings.
-        PERFORM 1 FROM ACCOUNT WHERE account_id = v_ord.account_id FOR UPDATE;
+        PERFORM 1 FROM ACCOUNT WHERE account_id = v_ord.account_id FOR NO KEY UPDATE;
     END IF;
 
     IF v_ord.status NOT IN ('OPEN', 'PARTIAL') THEN
@@ -165,7 +165,7 @@ BEGIN
         IF p_safe THEN
             -- Lock both counterparties in account_id order to avoid deadlocks.
             PERFORM 1 FROM ACCOUNT
-             WHERE account_id IN (v_buyer, v_seller) ORDER BY account_id FOR UPDATE;
+             WHERE account_id IN (v_buyer, v_seller) ORDER BY account_id FOR NO KEY UPDATE;
             PERFORM 1 FROM POSITION
              WHERE instrument_id = v_ord.instrument_id AND account_id IN (v_buyer, v_seller)
              ORDER BY account_id FOR UPDATE;

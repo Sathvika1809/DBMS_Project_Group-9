@@ -6,8 +6,8 @@
 --   4. Trade validation
 --   5. ORDER_FILL validation + ORDER.filled_qty/status synchronization
 --   6. Append-only ledger and trades
+--   7. Price band (circuit limit): stocks +-10%, bonds +-5%, options +-30%
 -- ============================================================================
-
 -- 1. AUDIT ------------------------------------------------------------------
 -- TG_ARGV[0] names the PK column to store in AUDIT_LOG.row_id (omit for composite PKs).
 CREATE OR REPLACE FUNCTION fn_audit() RETURNS TRIGGER LANGUAGE plpgsql AS $$

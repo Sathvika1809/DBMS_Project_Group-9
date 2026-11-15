@@ -4,10 +4,9 @@ BITS Pilani, Hyderabad Campus
 A mini stock exchange with fake money, built around the database. Users place **limit orders** on stocks, bonds and options. Matching and settlement run **inside PostgreSQL as one atomic transaction**, so cash, positions and the order book stay correct under concurrent trading.
 
 ## Final submission
-| | |
-|---|---|
 | Git tag | `final` |
-| Final commit hash | `<PASTE FULL COMMIT HASH HERE>` |
+| Final commit hash | `0e52b09ce0b7ee1d61c811f75bf5baa0170aaa7b` |
+| Repository | https://github.com/Sathvika1809/DBMS_Project_Group-9 |
 
 Only the commit tagged `final` is evaluated.
 

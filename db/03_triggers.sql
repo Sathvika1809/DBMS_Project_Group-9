@@ -108,7 +108,7 @@ BEGIN
     RETURN NEW;
 END $$;
 
-CREATE TRIGGER trg_validate_order BEFORE INSERT ON "ORDER"
+CREATE TRIGGER trg_validate_order BEFORE INSERT OR UPDATE OF price, qty ON "ORDER"
     FOR EACH ROW EXECUTE FUNCTION fn_validate_order();
 
 -- 4. TRADE VALIDATION --------------------------------------------------------
@@ -180,3 +180,39 @@ CREATE TRIGGER trg_ledger_append_only BEFORE UPDATE OR DELETE ON CASH_LEDGER
     FOR EACH ROW EXECUTE FUNCTION fn_append_only();
 CREATE TRIGGER trg_trade_append_only  BEFORE UPDATE OR DELETE ON TRADE
     FOR EACH ROW EXECUTE FUNCTION fn_append_only();
+
+-- 7. PRICE BAND (circuit limit) ----------------------------------------------
+-- Reject limit orders priced too far from the latest daily close, like an
+-- exchange's price band. Stocks +-10%, bonds +-5%, options +-30%.
+-- Instruments without any price bar are not checked.
+CREATE OR REPLACE FUNCTION fn_price_band() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE
+    v_type   TEXT;
+    v_symbol TEXT;
+    v_ref    NUMERIC;
+    v_pct    NUMERIC;
+    v_lo     NUMERIC;
+    v_hi     NUMERIC;
+BEGIN
+    SELECT instrument_type, symbol INTO v_type, v_symbol
+      FROM INSTRUMENT WHERE instrument_id = NEW.instrument_id;
+    SELECT close INTO v_ref FROM PRICE_BAR
+     WHERE instrument_id = NEW.instrument_id ORDER BY trade_date DESC LIMIT 1;
+    IF v_ref IS NULL THEN
+        RETURN NEW;
+    END IF;
+
+    v_pct := CASE v_type WHEN 'STOCK' THEN 0.10 WHEN 'BOND' THEN 0.05 ELSE 0.30 END;
+    v_lo  := ROUND(v_ref * (1 - v_pct), 2);
+    v_hi  := ROUND(v_ref * (1 + v_pct), 2);
+
+    IF NEW.price < v_lo OR NEW.price > v_hi THEN
+        RAISE EXCEPTION 'Price % is outside the price band for %: allowed % to % (previous close %)',
+            NEW.price, v_symbol, v_lo, v_hi, v_ref
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+
+CREATE TRIGGER trg_price_band BEFORE INSERT OR UPDATE OF price, qty ON "ORDER"
+    FOR EACH ROW EXECUTE FUNCTION fn_price_band();

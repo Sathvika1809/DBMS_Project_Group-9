@@ -7,11 +7,13 @@ export default function MyOrders({
   accountId,
   onDone,
   notify,
+  onSelect,
 }: {
   orders: any[];
   accountId: number;
   onDone: () => void;
   notify?: (ok: boolean, text: string) => void;
+  onSelect?: (orderId: number) => void; // opens the order-history drawer
 }) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editPrice, setEditPrice] = useState("");
@@ -68,7 +70,16 @@ export default function MyOrders({
             const isEditing = editingId === o.order_id;
             return (
               <tr key={o.order_id}>
-                <td>{o.order_id}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="ghost"
+                    title="Show fills and audit trail"
+                    onClick={() => onSelect?.(o.order_id)}
+                  >
+                    {o.order_id}
+                  </button>
+                </td>
                 <td>
                   <span className={o.side === "BUY" ? "buy" : "sell"}>{o.side}</span> {o.symbol} @{" "}
                   {isEditing ? (

@@ -5,9 +5,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from database import db_error_message, get_db_connection, pool
-from routers import analytics, market_data, orders, portfolio,simulator
+from routers import analytics, market_data, orders, portfolio,simulator, extras
 
-from fastapi.middleware.cors import CORSMiddleware
+
 
 
 @asynccontextmanager
@@ -36,7 +36,7 @@ app.include_router(simulator.router)
 app.include_router(portfolio.router)
 app.include_router(market_data.router)
 app.include_router(analytics.router)
-
+app.include_router(extras.router)
 
 @app.get("/")
 def read_root():

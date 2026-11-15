@@ -31,6 +31,13 @@ BEGIN;
 -- House inventory (CSV: Account_id, Instrument_id, Qty, Avg_cost)
 \copy POSITION(account_id, instrument_id, quantity, average_buy_price) FROM '/data_pipeline/seed_csvs/positions.csv' WITH (FORMAT csv, HEADER true);
 
+-- Market-maker bot (used by the Live Bot in the UI). A dedicated account keeps the
+-- bot from spending any trader's cash. Seeded inline because it is not a data-pipeline file.
+INSERT INTO "USER" (user_id, name, email, password_hash, role, created_at)
+VALUES (7, 'Market Maker Bot', 'mm@exchange.com', 'hash_mm_123', 'TRADER', '2026-01-01 00:00:00');
+INSERT INTO ACCOUNT (account_id, user_id, account_type, cash_balance, created_at)
+VALUES (107, 7, 'INSTITUTIONAL', 5000000.00, '2026-01-01 00:00:00');
+
 -- Opening balances as DEPOSIT ledger rows, so cash_balance = SUM(ledger) holds from day one.
 INSERT INTO CASH_LEDGER (account_id, entry_type, amount, value_date, created_at)
 SELECT account_id, 'DEPOSIT', cash_balance, created_at::date, created_at
@@ -45,7 +52,7 @@ COMMIT;
 
 SET session_replication_role = DEFAULT;
 
--- Ingestion verification: expect 6 / 6 / 5 / 1 / 1 / 1240 / 5 / 6
+-- Ingestion verification: expect 7 / 7 / 5 / 1 / 1 / 1240 / 5 / 7
 SELECT 'USER' AS relation, COUNT(*) AS total_rows FROM "USER"
 UNION ALL SELECT 'ACCOUNT',     COUNT(*) FROM ACCOUNT
 UNION ALL SELECT 'INSTRUMENT',  COUNT(*) FROM INSTRUMENT

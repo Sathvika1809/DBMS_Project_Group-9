@@ -1,4 +1,5 @@
 "use client";
+import { useState } from "react";
 import { money, num } from "@/lib/api";
 
 function Side({ rows, kind, onPick }: { rows: any[]; kind: "b" | "s"; onPick?: (p: number) => void }) {
@@ -33,21 +34,40 @@ export default function OrderBook({
   last: any;
   onPick?: (price: number) => void;
 }) {
-  const asks = [...(book?.asks ?? [])].reverse(); // best ask nearest the middle
-  const bids = book?.bids ?? [];
+  const [levels, setLevels] = useState(5);
 
-  const bidQty = bids.reduce((a: number, r: any) => a + Number(r.total_qty), 0);
-  const askQty = asks.reduce((a: number, r: any) => a + Number(r.total_qty), 0);
+  const allAsks: any[] = book?.asks ?? []; // best (lowest) first
+  const allBids: any[] = book?.bids ?? []; // best (highest) first
+  const asks = allAsks.slice(0, levels).reverse(); // best ask nearest the middle
+  const bids = allBids.slice(0, levels);
+  const hidden = Math.max(0, allAsks.length - levels) + Math.max(0, allBids.length - levels);
+
+  const bidQty = allBids.reduce((a, r) => a + Number(r.total_qty), 0);
+  const askQty = allAsks.reduce((a, r) => a + Number(r.total_qty), 0);
   const total = bidQty + askQty;
-  const bestAsk = book?.asks?.[0]?.price;
-  const bestBid = book?.bids?.[0]?.price;
-  const spread = bestAsk != null && bestBid != null ? Number(bestAsk) - Number(bestBid) : null;
+
+  const bestAsk = allAsks[0] ? Number(allAsks[0].price) : null;
+  const bestBid = allBids[0] ? Number(allBids[0].price) : null;
+  const spread = bestAsk != null && bestBid != null ? bestAsk - bestBid : null;
+  const mid = bestAsk != null && bestBid != null ? (bestAsk + bestBid) / 2 : null;
+  const spreadPct = spread != null && mid ? (spread / mid) * 100 : null;
 
   return (
     <div className="panel">
       <h2>
-        <span>Order book</span>
-        <span className="muted" style={{ fontWeight: 400 }}>click a price to trade it</span>
+        <span>Market depth</span>
+        <span style={{ display: "flex", gap: 4 }}>
+          {[5, 10, 1000].map((n) => (
+            <button
+              key={n}
+              type="button"
+              className={`ghost ${levels === n ? "on" : ""}`}
+              onClick={() => setLevels(n)}
+            >
+              {n === 1000 ? "All" : n}
+            </button>
+          ))}
+        </span>
       </h2>
 
       {total > 0 && (
@@ -68,19 +88,21 @@ export default function OrderBook({
         <tbody>
           <Side rows={asks} kind="s" onPick={onPick} />
           <tr>
-            <td colSpan={3} className="big" style={{ textAlign: "center" }}>
-              {last ? money(last) : "-"}
-              {spread != null && (
-                <div className="muted" style={{ fontSize: 11, fontWeight: 400, letterSpacing: 0 }}>
-                  Spread {money(spread)}
-                </div>
-              )}
+            <td colSpan={3} style={{ textAlign: "center", padding: "10px 0" }}>
+              <div className="big">{last ? money(last) : "-"}</div>
+              <div className="muted" style={{ fontSize: 11 }}>
+                {spread != null
+                  ? `Spread ${money(spread)} (${spreadPct!.toFixed(2)}%) · Mid ${money(mid)}`
+                  : "No two-sided market yet"}
+              </div>
             </td>
           </tr>
           <Side rows={bids} kind="b" onPick={onPick} />
         </tbody>
       </table>
-      {!asks.length && !bids.length && <p className="muted">No open orders. Place one to start the book.</p>}
+
+      {hidden > 0 && <p className="muted" style={{ fontSize: 11, margin: "8px 0 0" }}>+{hidden} more price levels</p>}
+      {!allAsks.length && !allBids.length && <p className="muted">No open orders. Place one to start the book.</p>}
     </div>
   );
 }

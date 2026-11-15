@@ -10,6 +10,7 @@ export default function OrderForm({
   held,
   prefill,
   notify,
+  band,
 }: {
   accountId: number;
   instrument: any;
@@ -18,6 +19,7 @@ export default function OrderForm({
   held?: number | string | null; // units of this instrument held, for sells
   prefill?: { price: number; n: number } | null; // set when a price is clicked in the order book
   notify?: (ok: boolean, text: string) => void;
+  band?: { lo: number; hi: number; pct: number } | null; // allowed price range (db price-band trigger)
 }) {
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
   const [price, setPrice] = useState("");
@@ -54,6 +56,7 @@ export default function OrderForm({
 
   const tooExpensive = side === "BUY" && cashN != null && estTotal > cashN;
   const tooMany = side === "SELL" && numQty > heldN;
+  const outOfBand = !!band && numPrice > 0 && (numPrice < band.lo - 0.005 || numPrice > band.hi + 0.005);
 
   function report(ok: boolean, text: string) {
     if (notify) notify(ok, text);
@@ -121,7 +124,13 @@ export default function OrderForm({
           value={price}
           placeholder={instrument?.last_price ? String(instrument.last_price) : ""}
           onChange={(e) => setPrice(e.target.value)}
+          style={outOfBand ? { borderColor: "var(--sell)" } : undefined}
         />
+        {band && (
+          <div className={outOfBand ? "sell" : "muted"} style={{ fontSize: 11, marginTop: 4 }}>
+            Allowed range (±{Math.round(band.pct * 100)}%): {money(band.lo)} – {money(band.hi)}
+          </div>
+        )}
       </div>
 
       <div className="field">
@@ -180,10 +189,14 @@ export default function OrderForm({
         )}
       </div>
 
-      {(tooExpensive || tooMany) && (
+      {(tooExpensive || tooMany || outOfBand) && (
         <div className="warn">
-          {tooExpensive ? "Not enough funds for this order." : "You hold less than this quantity."} The database will
-          reject it.
+          {outOfBand
+            ? "Price is outside the allowed band."
+            : tooExpensive
+            ? "Not enough funds for this order."
+            : "You hold less than this quantity."}{" "}
+          The database will reject it.
         </div>
       )}
 

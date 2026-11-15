@@ -1,5 +1,6 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { api, money } from "@/lib/api";
 import PriceChart from "@/components/PriceChart";
 import OrderBook from "@/components/OrderBook";
@@ -7,11 +8,15 @@ import OrderForm from "@/components/OrderForm";
 import Portfolio from "@/components/Portfolio";
 import MyOrders from "@/components/MyOrders";
 import CashLedger from "@/components/CashLedger";
+import OrderHistory from "@/components/OrderHistory";
 
 type RightTab = "portfolio" | "orders" | "ledger";
 
 // Number of daily bars shown per range (0 = all)
 const RANGES: Record<string, number> = { "1D": 1, "1M": 22, "3M": 66, "6M": 132, "1Y": 252, ALL: 0 };
+
+// Must match fn_price_band() in db/03_triggers.sql
+const BAND: Record<string, number> = { STOCK: 0.1, BOND: 0.05, OPTION: 0.3 };
 
 // The API returns naive UTC timestamps; mark them as UTC so the browser shows local time.
 const asUtc = (s: string) => (/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + "Z");
@@ -30,12 +35,18 @@ export default function Trade() {
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [rightTab, setRightTab] = useState<RightTab>("portfolio");
+  const [orderView, setOrderView] = useState<"open" | "done">("open");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [autoMarket, setAutoMarket] = useState(false);
   const [range, setRange] = useState("3M");
   const [chartMode, setChartMode] = useState<"candles" | "line">("candles");
   const [pick, setPick] = useState<{ price: number; n: number } | null>(null);
   const [toasts, setToasts] = useState<{ id: number; ok: boolean; text: string }[]>([]);
+  const [integrity, setIntegrity] = useState<{ ok: boolean; bad: number } | null>(null);
+  const prevStatus = useRef<Record<number, string>>({});
+  const lastBotErr = useRef("");
+  const [historyId, setHistoryId] = useState<number | null>(null);
+  const [balHist, setBalHist] = useState<any[]>([]);
 
   const notify = useCallback((ok: boolean, text: string) => {
     const id = Date.now() + Math.random();
@@ -92,12 +103,16 @@ export default function Trade() {
 
   const triggerMarketTick = useCallback(async () => {
     try {
-      await api(`/simulate/tick${instId ? `?instrument_id=${instId}` : ""}`, { method: "POST" });
+      const r = await api(`/simulate/tick${instId ? `?instrument_id=${instId}` : ""}`, { method: "POST" });
+      const err = r?.errors?.[0] ?? "";
+      if (err && err !== lastBotErr.current) notify(false, `Bot: ${err}`); // show each new error once
+      lastBotErr.current = err;
       await refresh();
-    } catch {
-      // Ignore transient tick errors
+    } catch (e: any) {
+      if (e.message !== lastBotErr.current) notify(false, `Bot: ${e.message}`);
+      lastBotErr.current = e.message;
     }
-  }, [instId, refresh]);
+  }, [instId, refresh, notify]);
 
   useEffect(() => {
     if (!autoMarket) return;
@@ -116,6 +131,42 @@ export default function Trade() {
     return () => clearInterval(t);
   }, [refresh]);
 
+  // Cash balance history (running SUM over the ledger), refreshed while the Funds Ledger tab is open
+  useEffect(() => {
+    if (rightTab !== "ledger" || accountId == null) return;
+    const load = () => api(`/accounts/${accountId}/balance-history`).then(setBalHist).catch(() => {});
+    load();
+    const t = setInterval(load, 4000);
+    return () => clearInterval(t);
+  }, [rightTab, accountId]);
+
+  // Live integrity badge (reads the integrity_report view)
+  useEffect(() => {
+    const load = () =>
+      api("/analytics/integrity")
+        .then((r) => setIntegrity({ ok: r.ok, bad: r.checks.filter((c: any) => c.violations > 0).length }))
+        .catch(() => setIntegrity(null));
+    load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Toast when a resting order is filled later (e.g. by the bot or another client)
+  useEffect(() => {
+    prevStatus.current = {};
+  }, [accountId]);
+  useEffect(() => {
+    const prev = prevStatus.current;
+    const first = Object.keys(prev).length === 0;
+    orders.forEach((o) => {
+      const old = prev[o.order_id];
+      if (!first && old && old !== o.status && (o.status === "FILLED" || o.status === "PARTIAL")) {
+        notify(true, `Order #${o.order_id} ${o.status.toLowerCase()}: ${o.side} ${o.symbol} @ ${money(o.price)}`);
+      }
+      prev[o.order_id] = o.status;
+    });
+  }, [orders, notify]);
+
   const inst = instruments.find((i) => i.instrument_id === instId);
   const filteredInstruments = instruments.filter(
     (i) =>
@@ -123,6 +174,9 @@ export default function Trade() {
       i.instrument_type.toLowerCase().includes(search.toLowerCase())
   );
   const openOrderCount = orders.filter((o) => o.status === "OPEN" || o.status === "PARTIAL").length;
+  const viewOrders = orders.filter((o) =>
+    orderView === "open" ? o.status === "OPEN" || o.status === "PARTIAL" : o.status === "FILLED" || o.status === "CANCELLED"
+  );
 
   // Chart range + stat cards.
   const shownBars = RANGES[range] ? bars.slice(-RANGES[range]) : bars;
@@ -145,6 +199,12 @@ export default function Trade() {
   const sign = (v: number) => (v >= 0 ? "+" : "");
   const lastBar = bars[bars.length - 1];
   const heldQty = portfolio?.holdings?.find((h: any) => h.instrument_id === instId)?.quantity;
+
+  // Allowed price range (price band) for the selected instrument
+  const bandPct = BAND[inst?.instrument_type] ?? 0.1;
+  const bandRef = Number(inst?.prev_close);
+  const bandLo = bandRef > 0 ? bandRef * (1 - bandPct) : null;
+  const bandHi = bandRef > 0 ? bandRef * (1 + bandPct) : null;
 
   return (
     <div className="kite-shell">
@@ -173,6 +233,18 @@ export default function Trade() {
         </div>
 
         <div className="account-strip">
+          {integrity && (
+            <Link
+              href="/integrity"
+              className="margin-pill"
+              style={{ textDecoration: "none" }}
+              title="Cash, fills and subtype rules are re-checked from the ledger every 5 seconds"
+            >
+              <strong className={integrity.ok ? "buy" : "sell"}>
+                {integrity.ok ? "✔ Ledger reconciled" : `✖ ${integrity.bad} integrity check(s) failing`}
+              </strong>
+            </Link>
+          )}
           {portfolio && (
             <div className="margin-pill">
               <span className="muted">AVAILABLE FUNDS</span>
@@ -289,6 +361,12 @@ export default function Trade() {
               </h2>
               <div className="row"><span className="muted">Status</span><span className="buy">{inst.status}</span></div>
               <div className="row"><span className="muted">Lot / Tick Size</span><span>{inst.multiplier}x / {inst.tick_size}</span></div>
+              {bandLo != null && bandHi != null && (
+                <div className="row" title="Orders outside this range are rejected by a database trigger">
+                  <span className="muted">Price band (±{Math.round(bandPct * 100)}%)</span>
+                  <span>{money(bandLo)} – {money(bandHi)}</span>
+                </div>
+              )}
               {inst.instrument_type === "BOND" && (
                 <>
                   <div className="row"><span className="muted">Face / Coupon</span><span>{money(inst.face_value)} @ {(Number(inst.coupon_rate) * 100).toFixed(2)}%</span></div>
@@ -372,13 +450,18 @@ export default function Trade() {
                   </tr>
                 </thead>
                 <tbody>
-                  {trades.slice(0, 20).map((t) => (
-                    <tr key={t.trade_id}>
-                      <td className="muted">{new Date(asUtc(t.executed_at)).toLocaleTimeString()}</td>
-                      <td className="buy">{money(t.price)}</td>
-                      <td>{Number(t.qty)}</td>
-                    </tr>
-                  ))}
+                  {trades.slice(0, 20).map((t, idx, arr) => {
+                    // green when the price is at or above the previous trade, red when below
+                    const older = arr[idx + 1];
+                    const up = !older || Number(t.price) >= Number(older.price);
+                    return (
+                      <tr key={t.trade_id}>
+                        <td className="muted">{new Date(asUtc(t.executed_at)).toLocaleTimeString()}</td>
+                        <td className={up ? "buy" : "sell"}>{money(t.price)}</td>
+                        <td>{Number(t.qty)}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
               {!trades.length && <p className="muted" style={{ marginTop: 12 }}>No trades executed on {inst?.symbol} yet.</p>}
@@ -397,6 +480,7 @@ export default function Trade() {
               held={heldQty}
               prefill={pick}
               notify={notify}
+              band={bandLo != null && bandHi != null ? { lo: Math.round(bandLo * 100) / 100, hi: Math.round(bandHi * 100) / 100, pct: bandPct } : null}
             />
           )}
 
@@ -428,13 +512,39 @@ export default function Trade() {
             <div className="kite-tab-body">
               {rightTab === "portfolio" && <Portfolio data={portfolio} />}
               {rightTab === "orders" && accountId != null && (
-                <MyOrders orders={orders} accountId={accountId} onDone={refresh} notify={notify} />
+                <>
+                  <div style={{ display: "flex", gap: 6, padding: "12px 16px 0" }}>
+                    <button type="button" className={`ghost ${orderView === "open" ? "on" : ""}`} onClick={() => setOrderView("open")}>
+                      Open ({openOrderCount})
+                    </button>
+                    <button type="button" className={`ghost ${orderView === "done" ? "on" : ""}`} onClick={() => setOrderView("done")}>
+                      Executed / Cancelled ({orders.length - openOrderCount})
+                    </button>
+                  </div>
+                  <MyOrders orders={viewOrders} accountId={accountId} onDone={refresh} notify={notify} onSelect={setHistoryId} />
+                </>
               )}
-              {rightTab === "ledger" && <CashLedger entries={ledger} />}
+              {rightTab === "ledger" && (
+                <>
+                  <div className="panel">
+                    <h2><span>Cash balance</span></h2>
+                    <PriceChart
+                      bars={balHist.map((b) => ({ trade_date: b.created_at, close: Number(b.balance) }))}
+                      intraday
+                      mode="line"
+                    />
+                  </div>
+                  <CashLedger entries={ledger} />
+                </>
+              )}
             </div>
           </div>
         </aside>
       </div>
+
+      {historyId != null && accountId != null && (
+        <OrderHistory orderId={historyId} accountId={accountId} onClose={() => setHistoryId(null)} />
+      )}
 
       <div className="toasts">
         {toasts.map((t) => (

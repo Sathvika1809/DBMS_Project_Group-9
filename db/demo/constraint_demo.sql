@@ -62,3 +62,9 @@ DO $$ DECLARE v INT; BEGIN
     INSERT INTO "ORDER"(account_id, instrument_id, side, price, qty, filled_qty, status) VALUES (102, 1, 'BUY', 1300.00, 1, 0, 'FILLED') RETURNING order_id INTO v;
     RAISE NOTICE 'NOT REJECTED (bug)';
 EXCEPTION WHEN OTHERS THEN RAISE NOTICE '9 status/filled mismatch -> REJECTED: %', SQLERRM; END $$;
+
+-- 10. Price band: TCS closes near 2,466, so 1,300 is far outside +-10%
+DO $$ BEGIN
+    INSERT INTO "ORDER"(account_id, instrument_id, side, price, qty) VALUES (102, 2, 'BUY', 1300.00, 1);
+    RAISE NOTICE 'NOT REJECTED (bug)';
+EXCEPTION WHEN OTHERS THEN RAISE NOTICE '10 price band -> REJECTED: %', SQLERRM; END $$;

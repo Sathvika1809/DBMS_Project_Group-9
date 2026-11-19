@@ -320,3 +320,6 @@ The schema (12 relations, keys, constraints), the 5 triggers, both stored proced
 | Shashank Bodala | 2024ADPS0186H | Integrity constraints, trigger specifications |
 | Druhin Sourya Datta Bommisetti | 2024ADPS0182H | Application architecture, FastAPI backend, workflows |
 | Hakimkari Sathvika | 2024ADPS0192H | Data pipeline, price seeding, repository organisation |
+
+# postgre SQL command
+docker compose exec -it postgres psql -U trader -d paper_trading

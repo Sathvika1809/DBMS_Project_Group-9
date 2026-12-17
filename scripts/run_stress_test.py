@@ -139,7 +139,13 @@ def worker(thread_id: int, accounts: list[dict], instruments: list[dict]):
             api_post("/orders", payload)
             stats.record_success()
         except requests.exceptions.HTTPError as exc:
-            # 400/422 are expected (insufficient cash, constraint violation, etc.)
+            response = exc.response
+
+            print(
+                f"[thread-{thread_id}] "
+                f"HTTP {response.status_code}: {response.text}"
+            )
+
             stats.record_failure()
         except Exception as exc:
             print(f"  [thread-{thread_id}] Unexpected error: {exc}", file=sys.stderr)

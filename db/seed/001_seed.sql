@@ -57,9 +57,8 @@ INSERT INTO account (account_id, user_id, cash_balance, is_house, created_at)
 VALUES
     (1, 1, 50000000.00, TRUE,  '2026-01-01 00:00:00+00'),  -- House: ₹5 crore
     (2, 2,  2000000.00, FALSE, '2026-01-02 00:00:00+00'),  -- Alice: ₹20 lakh
-    (3, 3,  1500000.00, FALSE, '2026-01-03 00:00:00+00')   -- Bob:   ₹15 lakh
+    (3, 3,  1500000.00, FALSE, '2026-01-03 00:00:00+00')  -- Bob:   ₹15 lakh
 ON CONFLICT (account_id) DO NOTHING;
-
 SELECT setval('account_account_id_seq', GREATEST((SELECT MAX(account_id) FROM account), 1));
 
 
@@ -384,7 +383,7 @@ INSERT INTO cash_ledger (account_id, instrument_id, trade_id, entry_type, amount
 VALUES
     (1, NULL, NULL, 'DEPOSIT',  50000000.00, '2026-01-01'),  -- House seed capital
     (2, NULL, NULL, 'DEPOSIT',   2000000.00, '2026-01-02'),  -- Alice deposit
-    (3, NULL, NULL, 'DEPOSIT',   1500000.00, '2026-01-03')   -- Bob deposit
+    (3, NULL, NULL, 'DEPOSIT',   1500000.00, '2026-01-03')  -- Bob deposit
 ON CONFLICT (account_id, instrument_id, entry_type, value_date) DO NOTHING;
 
 

@@ -160,12 +160,24 @@ async def place_order(body: PlaceOrderBody):
                             # Pre-check cash for BUY orders (match_and_settle enforces again under lock)
                             if body.side == "BUY":
                                 cost = body.price * body.qty * float(instrument["multiplier"])
-                                if float(account["cash_balance"]) < cost:
+                                await cur.execute(
+                                    """
+                                    SELECT COALESCE(SUM(o.price * (o.qty - o.filled_qty) * i.multiplier), 0) AS reserved
+                                    FROM trade_order o
+                                    JOIN instrument i ON i.instrument_id = o.instrument_id
+                                    WHERE o.account_id = %s AND o.side = 'BUY'
+                                      AND o.status IN ('OPEN', 'PARTIAL')
+                                    """,
+                                    (body.account_id,),
+                                )
+                                reserved = (await cur.fetchone())["reserved"]
+                                free_cash = float(account["cash_balance"] - reserved)
+                                if free_cash < cost:
                                     raise HTTPException(
                                         status_code=400,
                                         detail=(
-                                            f"Insufficient cash. Required: {cost:.2f}, "
-                                            f"Available: {float(account['cash_balance']):.2f}"
+                                            f"Insufficient free cash. Required: {cost:.2f}, "
+                                            f"Free: {free_cash:.2f}"
                                         ),
                                     )
 

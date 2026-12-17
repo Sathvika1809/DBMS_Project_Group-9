@@ -31,6 +31,8 @@ DECLARE
     v_settlement_amount NUMERIC(20,6);
     v_remaining_inc     INTEGER;
     v_remaining_rest    INTEGER;
+    v_reserved_cash     NUMERIC(20,6);
+    v_reserved_qty      BIGINT;
 
     -- Position tracking for buyer
     v_buyer_position    position%ROWTYPE;
@@ -99,30 +101,48 @@ BEGIN
      WHERE account_id = v_incoming.account_id
        FOR UPDATE;             -- Prevents concurrent balance modifications
 
+    v_remaining_inc := v_incoming.qty - v_incoming.filled_qty;
+
     IF v_incoming.side = 'BUY' THEN
-        -- Remaining cost = price × remaining_qty × multiplier
-        v_remaining_inc := v_incoming.qty - v_incoming.filled_qty;
-        IF v_account.cash_balance <
+        -- Cash already promised to this account's other waiting BUY orders
+        SELECT COALESCE(SUM(o.price * (o.qty - o.filled_qty) * i.multiplier), 0)
+          INTO v_reserved_cash
+          FROM trade_order o
+          JOIN instrument i ON i.instrument_id = o.instrument_id
+         WHERE o.account_id = v_incoming.account_id
+           AND o.side       = 'BUY'
+           AND o.status     IN ('OPEN', 'PARTIAL')
+           AND o.order_id   <> p_order_id;
+
+        IF v_account.cash_balance - v_reserved_cash <
                (v_incoming.price * v_remaining_inc * v_instrument.multiplier) THEN
             RAISE EXCEPTION
-                'match_and_settle: account % has insufficient cash (% available, % required) for BUY order %.',
+                'match_and_settle: account % has insufficient free cash (% free, % required) for BUY order %.',
                 v_account.account_id,
-                v_account.cash_balance,
+                v_account.cash_balance - v_reserved_cash,
                 (v_incoming.price * v_remaining_inc * v_instrument.multiplier),
                 p_order_id;
         END IF;
     ELSE
-        -- SELL: validate the account has enough position
-        v_remaining_inc := v_incoming.qty - v_incoming.filled_qty;
+        -- Units already promised to this account's other waiting SELL orders
+        SELECT COALESCE(SUM(qty - filled_qty), 0)
+          INTO v_reserved_qty
+          FROM trade_order
+         WHERE account_id    = v_incoming.account_id
+           AND instrument_id = v_incoming.instrument_id
+           AND side          = 'SELL'
+           AND status        IN ('OPEN', 'PARTIAL')
+           AND order_id      <> p_order_id;
+
         PERFORM 1
           FROM position
          WHERE account_id    = v_incoming.account_id
            AND instrument_id = v_incoming.instrument_id
-           AND qty           >= v_remaining_inc;
+           AND qty - v_reserved_qty >= v_remaining_inc;
 
         IF NOT FOUND THEN
             RAISE EXCEPTION
-                'match_and_settle: account % has insufficient position in instrument % to SELL % units.',
+                'match_and_settle: account % has insufficient free position in instrument % to SELL % units.',
                 v_incoming.account_id,
                 v_instrument.symbol,
                 v_remaining_inc;
@@ -153,6 +173,7 @@ BEGIN
                AND status        IN ('OPEN', 'PARTIAL')
                AND price         <= v_incoming.price
                AND order_id      <> v_incoming.order_id
+               AND account_id    <> v_incoming.account_id   -- no self-trading
              ORDER BY price ASC, created_at ASC
              LIMIT 1
                FOR UPDATE SKIP LOCKED;
@@ -164,6 +185,7 @@ BEGIN
                AND status        IN ('OPEN', 'PARTIAL')
                AND price         >= v_incoming.price
                AND order_id      <> v_incoming.order_id
+               AND account_id    <> v_incoming.account_id   -- no self-trading
              ORDER BY price DESC, created_at ASC
              LIMIT 1
                FOR UPDATE SKIP LOCKED;
